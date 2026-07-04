@@ -1,0 +1,55 @@
+{
+  "manifest_version": 2,
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "mal-search-booster@example.com",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
+    }
+  },
+  "name": "MAL Search Booster",
+  "version": "1.0.0",
+  "description": "Boosts MyAnimeList links to the top of Google search results.",
+  "background": {
+    "scripts": [
+      "src/mal-booster.js",
+      "src/background.js"
+    ],
+    "persistent": false
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://www.google.com/search*",
+        "*://www.google.co.jp/search*",
+        "*://www.google.co.uk/search*",
+        "*://www.google.ca/search*",
+        "*://www.google.com.au/search*",
+        "*://www.google.de/search*",
+        "*://www.google.fr/search*",
+        "*://www.google.co.in/search*",
+        "*://www.google.com.br/search*",
+        "*://www.google.ru/search*"
+      ],
+      "js": [
+        "src/mal-booster.js",
+        "src/content-script.js"
+      ],
+      "run_at": "document_end"
+    }
+  ],
+  "permissions": [
+    "https://api.jikan.moe/v4/*",
+    "*://www.google.com/search*",
+    "*://www.google.co.jp/search*",
+    "*://www.google.co.uk/search*",
+    "*://www.google.ca/search*",
+    "*://www.google.com.au/search*",
+    "*://www.google.de/search*",
+    "*://www.google.fr/search*",
+    "*://www.google.co.in/search*",
+    "*://www.google.com.br/search*",
+    "*://www.google.ru/search*"
+  ]
+}
