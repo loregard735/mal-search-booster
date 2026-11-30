@@ -1,5 +1,3 @@
 *.xpi
 web-ext-artifacts/
-chrome-dist.zip
-chrome-dist/
 data/

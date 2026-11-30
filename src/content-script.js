@@ -9,9 +9,7 @@
   if (window.__malBoosterRan) return;
   window.__malBoosterRan = true;
 
-  // Firefox exposes `browser` (promise-based); Chrome MV3's `chrome` also
-  // returns promises for runtime.sendMessage.
-  const api = typeof globalThis.browser !== 'undefined' ? globalThis.browser : globalThis.chrome;
+  const api = browser;
 
   const {
     decideAction,

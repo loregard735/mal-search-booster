@@ -1,17 +1,12 @@
-// Background script (Firefox MV2 event page) / service worker (Chrome MV3).
+// Background script (Firefox event page).
 // Resolves a search query to a MyAnimeList entry, using MyAnimeList's own
 // search (autocomplete) endpoint first and the Jikan API as a fallback.
 // Requests run here instead of the content script so they are not subject
 // to Google's page CSP and are made with the extension's host permission.
 
-// Firefox loads mal-booster.js via the manifest `scripts` array. The Chrome
-// service worker must import it (path is relative to this file).
-if (typeof importScripts === 'function' && typeof self.MalBooster === 'undefined') {
-  importScripts('mal-booster.js');
-}
-
+// mal-booster.js is loaded before this file via the manifest `scripts` array.
 (function () {
-  const api = typeof browser !== 'undefined' ? browser : chrome;
+  const api = browser;
   const {
     cleanSearchQuery, pickBestJikanEntry, pickBestMalPrefixEntry, wantsManga,
     isUsefulLinkText, queryFromUrl, malSearchUrl,
@@ -128,18 +123,18 @@ if (typeof importScripts === 'function' && typeof self.MalBooster === 'undefined
   // and for links. Opens the best-matching MAL entry, or MAL's search page
   // when there is no confident match.
 
-  const menus = api.menus || api.contextMenus;
+  const menus = api.menus;
   const MENU_ROOT = 'mal-search';
   const MENU_KINDS = { 'mal-search-anime': 'anime', 'mal-search-manga': 'manga' };
   const MENU_LOOKUP_MS = 3000; // don't keep the user waiting longer than this
   const MAX_QUERY_CHARS = 100;
 
-  const t = (key, fallback) => (api.i18n && api.i18n.getMessage(key)) || fallback;
+  const t = (key, fallback) => api.i18n.getMessage(key) || fallback;
 
   async function createMenus() {
     if (!menus) return;
     try {
-      await menus.removeAll(); // promise-based in Firefox and Chrome MV3
+      await menus.removeAll();
     } catch {
       // nothing to remove
     }
@@ -152,37 +147,10 @@ if (typeof importScripts === 'function' && typeof self.MalBooster === 'undefined
   api.runtime.onInstalled.addListener(createMenus);
   if (api.runtime.onStartup) api.runtime.onStartup.addListener(createMenus);
 
-  // Chrome doesn't report a link's text (Firefox does, as info.linkText).
-  // Clicking a menu item grants activeTab, so read it from the page.
-  async function readLinkText(info, tab) {
-    if (info.linkText) return info.linkText;
-    if (!api.scripting || !tab || tab.id === undefined) return '';
-    try {
-      const [injection] = await api.scripting.executeScript({
-        target: { tabId: tab.id, frameIds: [info.frameId || 0] },
-        args: [info.linkUrl],
-        func: (url) => {
-          for (const a of document.querySelectorAll('a[href]')) {
-            if (a.href !== url) continue;
-            const img = a.querySelector('img[alt]');
-            const text = (a.innerText || a.getAttribute('aria-label') || a.title
-              || (img && img.alt) || '').trim();
-            if (text) return text;
-          }
-          return '';
-        },
-      });
-      return (injection && injection.result) || '';
-    } catch (error) {
-      console.warn('[MAL Booster] Could not read link text:', error);
-      return '';
-    }
-  }
-
-  async function queryFromClick(info, tab) {
+  function queryFromClick(info) {
     let text = (info.selectionText || '').trim();
     if (!text && info.linkUrl) {
-      text = (await readLinkText(info, tab)).trim();
+      text = (info.linkText || '').trim();
       // Link texts like "here" say nothing; the URL slug often does.
       if (!isUsefulLinkText(text)) text = queryFromUrl(info.linkUrl) || text;
     }
@@ -205,7 +173,7 @@ if (typeof importScripts === 'function' && typeof self.MalBooster === 'undefined
   async function onMenuClicked(info, tab) {
     const kind = MENU_KINDS[info.menuItemId];
     if (!kind) return;
-    const query = await queryFromClick(info, tab);
+    const query = queryFromClick(info);
     if (!query) return;
 
     const entry = await withTimeout(findMalEntry(query, kind, true).catch(() => null), MENU_LOOKUP_MS);

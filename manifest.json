@@ -11,7 +11,7 @@
     }
   },
   "name": "MAL Search Booster",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Boosts MyAnimeList links to the top of Google search results.",
   "background": {
     "scripts": [

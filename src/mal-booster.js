@@ -1,7 +1,7 @@
 // Pure logic for the MAL Search Booster extension.
 // This module has no browser dependencies and can be unit-tested in Node.
 // UMD wrapper lets it run as a CommonJS module in Node and as a global in the
-// browser (content script, Firefox background page, Chrome service worker).
+// browser (content script and background page).
 
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
