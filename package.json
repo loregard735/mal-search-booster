@@ -21,7 +21,8 @@
       "tests",
       "*.md",
       "package.json",
-      "package-lock.json"
+      "package-lock.json",
+      ".amo-upload-uuid"
     ]
   }
 }

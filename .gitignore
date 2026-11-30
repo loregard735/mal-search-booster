@@ -1,3 +1,4 @@
 *.xpi
 web-ext-artifacts/
 data/
+.amo-upload-uuid
