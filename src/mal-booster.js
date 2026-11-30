@@ -65,10 +65,12 @@
 
   // Entry pages look like /anime/20/Naruto or /manga/21/Naruto.
   // Listing pages such as /anime/season/2024/fall are not entries.
+  // A bare /anime or /manga comes from Google's breadcrumb for entry pages
+  // ("https://myanimelist.net › Anime") when the real link is hidden.
   function isMalEntry(url, kind) {
     if (!isMalUrl(url)) return false;
     try {
-      return new RegExp(`^/${kind}/\\d+(/|$)`).test(new URL(url).pathname);
+      return new RegExp(`^/${kind}(/\\d+(/|$)|/?$)`).test(new URL(url).pathname);
     } catch {
       return false;
     }
@@ -117,26 +119,72 @@
     return cleaned || original;
   }
 
-  function decideAction({ urls, domains, query }) {
+  const MENTION_WORDS = ['anime', 'animes', 'manga', 'mangá', 'mangás', 'mangas', 'manhwa', 'otaku'];
+
+  // How many results look anime-related by their domain, title or
+  // breadcrumb (e.g. "animehajime.com", "... anime ganha dublagem", "› animes").
+  function countAnimeMentions(domains, texts) {
+    let count = 0;
+    const n = Math.max(domains.length, texts.length);
+    for (let i = 0; i < n; i++) {
+      const domain = domains[i] || '';
+      if (/anime|manga|otaku/.test(domain) || tokenize(texts[i]).some((w) => MENTION_WORDS.includes(w))) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  // `texts` (optional) holds each result's title + breadcrumb, index-aligned
+  // with `domains`; `pageHints` (optional) is Google's own description of the
+  // topic (knowledge panel). confidence is 'strong' when a known anime site,
+  // a MAL link, an explicit "anime"/"manga" in the query or a knowledge panel
+  // calling it anime/manga is present, and 'weak' when only several results
+  // mention anime.
+  function decideAction({ urls, domains, query, texts = [], pageHints = '' }) {
     const entryUrl = findEntryMalLink(urls);
     if (entryUrl) {
       return { type: 'boost', url: entryUrl };
     }
 
     const anyMalUrl = urls.find(isMalUrl) || null;
-    const animeRelated = isAnimeRelated(domains, KNOWN_ANIME_DOMAINS)
+    const strong = isAnimeRelated(domains, KNOWN_ANIME_DOMAINS)
       || Boolean(anyMalUrl)
-      || hasAnimeIntent(query);
+      || hasAnimeIntent(query)
+      || tokenize(pageHints).some((w) => MENTION_WORDS.includes(w));
+    const weak = !strong && countAnimeMentions(domains, texts) >= 2;
 
-    if (animeRelated) {
+    if (strong || weak) {
       return {
         type: 'inject',
         query: query,
         fallbackUrl: anyMalUrl,
+        confidence: strong ? 'strong' : 'weak',
       };
     }
 
     return { type: 'none' };
+  }
+
+  // Parses Google's displayed breadcrumb ("https://www.jiru.com.br › anime",
+  // "myanimelist.net › Anime") into a URL. Truncated segments are dropped.
+  function parseCiteUrl(text) {
+    const parts = String(text || '').split('›').map((p) => p.trim()).filter(Boolean);
+    if (parts.length === 0) return null;
+    let origin = parts[0].replace(/\s.*$/, '');
+    if (!/^https?:\/\//i.test(origin)) origin = 'https://' + origin;
+    const segments = [];
+    for (const part of parts.slice(1)) {
+      if (/(\.\.\.|…)$/.test(part)) break;
+      segments.push(encodeURIComponent(part.toLowerCase()));
+    }
+    try {
+      const url = new URL(origin);
+      if (!url.hostname.includes('.')) return null;
+      return `${url.protocol}//${url.hostname}${segments.length ? '/' + segments.join('/') : ''}`;
+    } catch {
+      return null;
+    }
   }
 
   function entryTitles(entry) {
@@ -305,6 +353,8 @@
     pickBestJikanEntry,
     pickBestMalPrefixEntry,
     untranslateUrl,
+    parseCiteUrl,
+    countAnimeMentions,
     parseMalLinkFromJikanResponse,
     cleanAnimeTitle,
     isGoodMatch,

@@ -68,6 +68,7 @@ describe('decideAction', () => {
       type: 'inject',
       query: 'Naruto',
       fallbackUrl: null,
+      confidence: 'strong',
     });
   });
 
@@ -78,6 +79,7 @@ describe('decideAction', () => {
       type: 'inject',
       query: 'Naruto',
       fallbackUrl: 'https://myanimelist.net/news/1234',
+      confidence: 'strong',
     });
   });
 
@@ -309,5 +311,51 @@ describe('untranslateUrl', () => {
   it('returns null for normal links', () => {
     assert.equal(untranslateUrl('https://myanimelist.net/anime/1'), null);
     assert.equal(untranslateUrl('not a url'), null);
+  });
+});
+
+const { parseCiteUrl, countAnimeMentions } = require('../src/mal-booster.js');
+
+describe('hidden result links (Google /goto redirects)', () => {
+  it('parses breadcrumbs into URLs', () => {
+    assert.equal(parseCiteUrl('https://www.jiru.com.br › anime'), 'https://www.jiru.com.br/anime');
+    assert.equal(parseCiteUrl('https://myanimelist.net › Anime'), 'https://myanimelist.net/anime');
+    assert.equal(parseCiteUrl('https://anmtv.com.br › bocchi-the-rock-anime-ganha-d...'), 'https://anmtv.com.br');
+    assert.equal(parseCiteUrl('myanimelist.net › manga'), 'https://myanimelist.net/manga');
+    assert.equal(parseCiteUrl('JustWatch'), null);
+    assert.equal(parseCiteUrl(''), null);
+  });
+
+  it('boosts a MAL result known only by its breadcrumb', () => {
+    const urls = ['https://crunchyroll.com', 'https://myanimelist.net/anime'];
+    assert.deepEqual(decideAction({ urls, domains: ['crunchyroll.com', 'myanimelist.net'], query: 'x' }),
+      { type: 'boost', url: 'https://myanimelist.net/anime' });
+  });
+
+  it('injects with weak confidence when several results mention anime', () => {
+    const domains = ['br.justwatch.com', 'animehajime.com', 'jiru.com.br', 'example.com'];
+    const texts = ['Bocchi the Rock! Temporada 1', 'https://animehajime.com', 'Bocchi the Rock! https://www.jiru.com.br › anime', 'x'];
+    assert.equal(countAnimeMentions(domains, texts), 2);
+    const action = decideAction({ urls: domains.map((d) => `https://${d}`), domains, texts, query: 'Bocchi the Rock' });
+    assert.equal(action.type, 'inject');
+    assert.equal(action.confidence, 'weak');
+  });
+
+  it('does nothing when only one result mentions anime', () => {
+    const domains = ['nike.com', 'animehajime.com'];
+    const action = decideAction({ urls: domains.map((d) => `https://${d}`), domains, texts: ['', ''], query: 'shoes' });
+    assert.equal(action.type, 'none');
+  });
+});
+
+describe('knowledge panel hints', () => {
+  it('treats a knowledge panel describing a manga as strong evidence', () => {
+    const domains = ['primevideo.com', 'travessa.com.br'];
+    const action = decideAction({
+      urls: domains.map((d) => `https://${d}`), domains, query: 'dr stone',
+      pageHints: 'Dr. Stone é um mangá japonês escrito por Riichiro Inagaki',
+    });
+    assert.equal(action.type, 'inject');
+    assert.equal(action.confidence, 'strong');
   });
 });

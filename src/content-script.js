@@ -20,6 +20,7 @@
     isAnimeRelated,
     truncate,
     untranslateUrl,
+    parseCiteUrl,
     KNOWN_ANIME_DOMAINS,
   } = window.MalBooster;
 
@@ -96,6 +97,9 @@
   // Results Google shows through its translator ("Traduzido pelo Google")
   // are mapped back to the original URL. Google keeps a hidden copy of the
   // untranslated link in the same block; its title is kept as originalTitle.
+  // Some Google variants (e.g. Firefox without a Google login) hide every
+  // destination behind an encrypted /goto?url=... redirect; the URL is then
+  // rebuilt from the displayed breadcrumb ("https://myanimelist.net › Anime").
   function getOrganicResults(container) {
     const results = [];
     const byUrl = new Map();
@@ -103,9 +107,19 @@
     for (const h3 of container.querySelectorAll('a h3')) {
       const anchor = h3.closest('a[href]');
       if (!anchor) continue;
+      const block = anchor.closest('.MjjYud') || anchor.closest('.g') || topLevelChild(anchor, container);
       let url = resolveHref(anchor);
       const original = untranslateUrl(url);
       if (original) url = original;
+      const citeEl = anchor.querySelector('cite') || (block && block.querySelector('cite'));
+      const cite = citeEl ? citeEl.textContent.trim() : '';
+      let opaque = false;
+      if (isGoogleHost(hostnameOf(url)) && /^\/(goto|url)$/.test(new URL(url).pathname)) {
+        const fromCite = parseCiteUrl(cite);
+        if (!fromCite) continue;
+        url = fromCite;
+        opaque = true;
+      }
       const domain = hostnameOf(url);
       if (!domain || isGoogleHost(domain)) continue;
 
@@ -124,9 +138,11 @@
         title,
         h3,
         anchor,
+        cite,
+        opaque,
         translated: Boolean(original),
         originalTitle: '',
-        element: anchor.closest('.MjjYud') || anchor.closest('.g') || topLevelChild(anchor, container),
+        element: block,
       };
       byUrl.set(url, result);
       results.push(result);
@@ -146,6 +162,18 @@
     if (!result) return false;
     untranslate(result);
     return moveToTop(result.element, container);
+  }
+
+  // Google's own description of what the query is about (knowledge panel
+  // subtitle/description, e.g. "Série de mangá", "Dr. Stone é um mangá...").
+  function getPageHints() {
+    const parts = [];
+    for (const el of document.querySelectorAll('[data-attrid="subtitle"], [data-attrid*="escription"]')) {
+      parts.push(el.textContent.slice(0, 300));
+    }
+    const panel = document.querySelector('#rhs');
+    if (panel) parts.push(panel.textContent.slice(0, 400));
+    return parts.join(' ');
   }
 
   function topLevelChild(node, container) {
@@ -336,7 +364,8 @@
     const results = getOrganicResults(container);
     const urls = results.map((r) => r.url);
     const domains = results.map((r) => r.domain);
-    const action = decideAction({ urls, domains, query });
+    const texts = results.map((r) => `${r.title} ${r.cite}`);
+    const action = decideAction({ urls, domains, query, texts, pageHints: getPageHints() });
     log('Query:', query, 'results:', domains, 'action:', action);
 
     if (action.type === 'boost') {
@@ -348,7 +377,9 @@
 
     const queries = [action.query, ...deriveFallbackQueries(results, action.query)];
     const entry = await resolveEntry(queries);
-    if (entry && entry.url) {
+    // With only indirect hints that the page is about anime, don't inject a
+    // MAL entry whose title doesn't match the query.
+    if (entry && entry.url && (entry.matched || action.confidence === 'strong')) {
       // Already on the page under a different URL form (e.g. trailing slug)?
       const existing = results.find((r) => r.url.split(/[?#]/)[0].startsWith(entry.url));
       if (existing && boost(existing, container)) return log('Boosted existing');
