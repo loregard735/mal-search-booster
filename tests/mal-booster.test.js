@@ -359,3 +359,50 @@ describe('knowledge panel hints', () => {
     assert.equal(action.confidence, 'strong');
   });
 });
+
+const { isUsefulLinkText, queryFromUrl, malSearchUrl } = require('../src/mal-booster.js');
+
+describe('context menu helpers', () => {
+  it('rejects link texts that name nothing', () => {
+    assert.equal(isUsefulLinkText('clique aqui'), false);
+    assert.equal(isUsefulLinkText('Read more'), false);
+    assert.equal(isUsefulLinkText('→'), false);
+    assert.equal(isUsefulLinkText("Frieren: Beyond Journey's End"), true);
+  });
+
+  it('derives a query from a URL slug', () => {
+    assert.equal(queryFromUrl('https://www.crunchyroll.com/pt-br/series/GYEXQKJG6/dr-stone?x=1'), 'dr stone');
+    assert.equal(queryFromUrl('https://myanimelist.net/anime/47917/Bocchi_the_Rock'), 'Bocchi the Rock');
+    assert.equal(queryFromUrl('https://example.com/123'), '');
+    assert.equal(queryFromUrl('not a url'), '');
+  });
+
+  it('builds MAL search URLs', () => {
+    assert.equal(malSearchUrl('anime', 'dr stone'), 'https://myanimelist.net/anime.php?q=dr%20stone&cat=anime');
+    assert.equal(malSearchUrl('manga', 'berserk'), 'https://myanimelist.net/manga.php?q=berserk&cat=manga');
+  });
+});
+
+describe('sharesKeyword', () => {
+  const { sharesKeyword } = require('../src/mal-booster.js');
+  it('matches on a distinctive shared word only', () => {
+    assert.equal(sharesKeyword("Frieren: Beyond Journey's End", 'Sousou no Frieren'), true);
+    assert.equal(sharesKeyword('the season of love', 'Season of the Witch'), false);
+    assert.equal(sharesKeyword('zzqx nothing matches', 'Dr. Stone'), false);
+  });
+});
+
+describe('weak matches prefer the base series', () => {
+  it('picks the shortest related title when nothing fully matches', () => {
+    // Real MAL prefix order for "Frieren: Beyond Journey's End"
+    const response = { categories: [{ type: 'anime', items: [
+      { name: 'Sousou no Frieren 2nd Season', url: 'https://myanimelist.net/anime/59978/Sousou_no_Frieren_2nd_Season' },
+      { name: 'Sousou no Frieren', url: 'https://myanimelist.net/anime/52991/Sousou_no_Frieren' },
+      { name: 'Sousou no Frieren: Ougonkyou-hen', url: 'https://myanimelist.net/anime/63816/x' },
+    ] }] };
+    const r = pickBestMalPrefixEntry("Frieren: Beyond Journey's End", response);
+    assert.equal(r.url, 'https://myanimelist.net/anime/52991/Sousou_no_Frieren');
+    assert.equal(r.matched, false);
+    assert.equal(r.related, true);
+  });
+});

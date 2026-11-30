@@ -1,5 +1,5 @@
 // Builds the Chrome (MV3) extension into chrome-dist/.
-// Copies manifest.chrome.json (as manifest.json) and the files in src/.
+// Copies manifest.chrome.json (as manifest.json), src/*.js and _locales/.
 // Pass --zip to also create chrome-dist.zip for the Chrome Web Store.
 
 const fs = require('node:fs');
@@ -18,6 +18,7 @@ fs.copyFileSync(path.join(ROOT, 'manifest.chrome.json'), path.join(DIST, 'manife
 for (const file of fs.readdirSync(SRC)) {
   if (file.endsWith('.js')) fs.copyFileSync(path.join(SRC, file), path.join(DIST, 'src', file));
 }
+fs.cpSync(path.join(ROOT, '_locales'), path.join(DIST, '_locales'), { recursive: true });
 console.log('Chrome extension built at', DIST);
 
 if (process.argv.includes('--zip')) {

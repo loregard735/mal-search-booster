@@ -235,13 +235,22 @@
     if (exact) return { entry: exact, matched: true };
     const good = entries.find((e) => titlesOf(e).some((t) => isGoodMatch(query, t)));
     if (good) return { entry: good, matched: true };
-    return { entry: entries[0], matched: false };
+    // No full match: among entries sharing a distinctive word, the shortest
+    // title is usually the base series ("Sousou no Frieren", not its
+    // "2nd Season"). Still flagged as not matched.
+    const related = entries.filter((e) => titlesOf(e).some((t) => sharesKeyword(query, t)));
+    if (related.length > 0) {
+      const shortest = (e) => Math.min(...titlesOf(e).map((t) => t.length));
+      const base = related.reduce((a, b) => (shortest(b) < shortest(a) ? b : a));
+      return { entry: base, matched: false, related: true };
+    }
+    return { entry: entries[0], matched: false, related: false };
   }
 
   function pickBestJikanEntry(query, response) {
     if (!response || !Array.isArray(response.data)) return null;
     const best = pickBest(query, response.data.filter((e) => e && e.url), entryTitles);
-    return best ? toResult(best.entry, best.matched) : null;
+    return best ? { ...toResult(best.entry, best.matched), related: Boolean(best.related) } : null;
   }
 
   // MyAnimeList's own autocomplete endpoint:
@@ -255,7 +264,7 @@
     const best = pickBest(query, items.filter((i) => i && i.url && isMalUrl(i.url)),
       (i) => [i.name].filter(Boolean));
     if (!best) return null;
-    const { entry, matched } = best;
+    const { entry, matched, related } = best;
     const payload = entry.payload || {};
     const score = parseFloat(payload.score);
     return {
@@ -269,6 +278,7 @@
       synopsis: '',
       thumbnail: entry.image_url || entry.thumbnail_url || '',
       matched,
+      related: Boolean(related),
     };
   }
 
@@ -332,6 +342,57 @@
     return cleaned;
   }
 
+  // Link texts that don't name anything ("here", "leia mais", "→").
+  function isUsefulLinkText(text) {
+    const words = tokenize(text);
+    if (words.join('').length < 3) return false;
+    const generic = ['here', 'click', 'clique', 'aqui', 'link', 'more', 'mais', 'read', 'leia',
+      'see', 'veja', 'ver', 'watch', 'assistir', 'assista', 'open', 'abrir', 'details', 'detalhes'];
+    return !words.every((w) => generic.includes(w));
+  }
+
+  // Best-effort title from a URL slug:
+  // https://www.crunchyroll.com/series/GYEXQKJG6/dr-stone -> "dr stone"
+  function queryFromUrl(url) {
+    let segments;
+    try {
+      segments = new URL(url).pathname.split('/').filter(Boolean).map((seg) => {
+        try {
+          return decodeURIComponent(seg);
+        } catch {
+          return seg;
+        }
+      });
+    } catch {
+      return '';
+    }
+    for (let i = segments.length - 1; i >= 0; i--) {
+      const seg = segments[i].replace(/\.(html?|php|aspx?)$/i, '');
+      if (/^\d+$/.test(seg)) continue; // numeric id
+      if (/^[A-Z0-9]{6,}$/.test(seg)) continue; // opaque id like GYEXQKJG6
+      if (!/[-_]/.test(seg) && !/^[a-z]{3,}$/i.test(seg)) continue;
+      const words = seg.split(/[-_+]+/).filter((w) => w && !/^\d+$/.test(w));
+      if (words.join('').length >= 3) return words.join(' ');
+    }
+    return '';
+  }
+
+  const STOP_WORDS = ['the', 'and', 'of', 'no', 'wa', 'ga', 'wo', 'to', 'de', 'do', 'da', 'a', 'o',
+    'season', 'part', 'temporada', 'movie', 'film'];
+
+  // True when a distinctive (4+ letters, non-stopword) query word appears
+  // in the title.
+  function sharesKeyword(query, title) {
+    const titleWords = tokenize(title);
+    return tokenize(query).some((w) => w.length >= 4 && !STOP_WORDS.includes(w)
+      && titleWords.includes(w));
+  }
+
+  function malSearchUrl(kind, query) {
+    const type = kind === 'manga' ? 'manga' : 'anime';
+    return `https://myanimelist.net/${type}.php?q=${encodeURIComponent(query)}&cat=${type}`;
+  }
+
   function truncate(text, max) {
     const s = String(text || '').replace(/\s+/g, ' ').trim();
     if (s.length <= max) return s;
@@ -359,5 +420,9 @@
     cleanAnimeTitle,
     isGoodMatch,
     truncate,
+    isUsefulLinkText,
+    queryFromUrl,
+    malSearchUrl,
+    sharesKeyword,
   };
 }));

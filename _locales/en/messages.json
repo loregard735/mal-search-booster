@@ -1,0 +1,5 @@
+{
+  "menuRoot": { "message": "Search on MyAnimeList" },
+  "menuAnime": { "message": "Anime" },
+  "menuManga": { "message": "Manga" }
+}

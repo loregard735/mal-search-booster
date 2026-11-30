@@ -14,6 +14,7 @@ if (typeof importScripts === 'function' && typeof self.MalBooster === 'undefined
   const api = typeof browser !== 'undefined' ? browser : chrome;
   const {
     cleanSearchQuery, pickBestJikanEntry, pickBestMalPrefixEntry, wantsManga,
+    isUsefulLinkText, queryFromUrl, malSearchUrl,
   } = self.MalBooster;
 
   const MAL_PREFIX = 'https://myanimelist.net/search/prefix.json';
@@ -75,21 +76,29 @@ if (typeof importScripts === 'function' && typeof self.MalBooster === 'undefined
     return pickBestJikanEntry(query, await fetchJson(url));
   }
 
-  async function findMalEntry(rawQuery) {
+  // onlyKind ('anime' | 'manga') restricts the search to one type; otherwise
+  // anime is tried first unless the query mentions manga. lenient also
+  // accepts an entry sharing a distinctive word with the query (for explicit
+  // user searches: "Frieren: Beyond Journey's End" -> "Sousou no Frieren").
+  async function findMalEntry(rawQuery, onlyKind = null, lenient = false) {
     const query = cleanSearchQuery(rawQuery);
     if (!query) return null;
 
-    const key = (wantsManga(rawQuery) ? 'm:' : 'a:') + query.toLowerCase();
+    const kinds = onlyKind ? [onlyKind]
+      : wantsManga(rawQuery) ? ['manga', 'anime'] : ['anime', 'manga'];
+    const key = kinds.join('>') + (lenient ? '~' : '') + ':' + query.toLowerCase();
     const cached = cache.get(key);
     if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.result;
 
-    const kinds = wantsManga(rawQuery) ? ['manga', 'anime'] : ['anime', 'manga'];
     let weak = null;
     let result = null;
     outer:
     for (const kind of kinds) {
       for (const search of [searchMal, searchJikan]) {
         const found = await search(kind, query);
+        if (found && !found.matched && lenient && found.related) {
+          found.matched = true;
+        }
         if (found && found.matched) {
           result = found;
           break outer;
@@ -113,4 +122,95 @@ if (typeof importScripts === 'function' && typeof self.MalBooster === 'undefined
       .catch(() => sendResponse({ url: null }));
     return true; // keep the channel open for the async response
   });
+
+  // ---------------------------------------------------------------------
+  // Context menu: "Search on MyAnimeList" › Anime / Manga, for selected text
+  // and for links. Opens the best-matching MAL entry, or MAL's search page
+  // when there is no confident match.
+
+  const menus = api.menus || api.contextMenus;
+  const MENU_ROOT = 'mal-search';
+  const MENU_KINDS = { 'mal-search-anime': 'anime', 'mal-search-manga': 'manga' };
+  const MENU_LOOKUP_MS = 3000; // don't keep the user waiting longer than this
+  const MAX_QUERY_CHARS = 100;
+
+  const t = (key, fallback) => (api.i18n && api.i18n.getMessage(key)) || fallback;
+
+  async function createMenus() {
+    if (!menus) return;
+    try {
+      await menus.removeAll(); // promise-based in Firefox and Chrome MV3
+    } catch {
+      // nothing to remove
+    }
+    const contexts = ['selection', 'link'];
+    menus.create({ id: MENU_ROOT, title: t('menuRoot', 'Search on MyAnimeList'), contexts });
+    menus.create({ id: 'mal-search-anime', parentId: MENU_ROOT, title: t('menuAnime', 'Anime'), contexts });
+    menus.create({ id: 'mal-search-manga', parentId: MENU_ROOT, title: t('menuManga', 'Manga'), contexts });
+  }
+
+  api.runtime.onInstalled.addListener(createMenus);
+  if (api.runtime.onStartup) api.runtime.onStartup.addListener(createMenus);
+
+  // Chrome doesn't report a link's text (Firefox does, as info.linkText).
+  // Clicking a menu item grants activeTab, so read it from the page.
+  async function readLinkText(info, tab) {
+    if (info.linkText) return info.linkText;
+    if (!api.scripting || !tab || tab.id === undefined) return '';
+    try {
+      const [injection] = await api.scripting.executeScript({
+        target: { tabId: tab.id, frameIds: [info.frameId || 0] },
+        args: [info.linkUrl],
+        func: (url) => {
+          for (const a of document.querySelectorAll('a[href]')) {
+            if (a.href !== url) continue;
+            const img = a.querySelector('img[alt]');
+            const text = (a.innerText || a.getAttribute('aria-label') || a.title
+              || (img && img.alt) || '').trim();
+            if (text) return text;
+          }
+          return '';
+        },
+      });
+      return (injection && injection.result) || '';
+    } catch (error) {
+      console.warn('[MAL Booster] Could not read link text:', error);
+      return '';
+    }
+  }
+
+  async function queryFromClick(info, tab) {
+    let text = (info.selectionText || '').trim();
+    if (!text && info.linkUrl) {
+      text = (await readLinkText(info, tab)).trim();
+      // Link texts like "here" say nothing; the URL slug often does.
+      if (!isUsefulLinkText(text)) text = queryFromUrl(info.linkUrl) || text;
+    }
+    return text.replace(/\s+/g, ' ').slice(0, MAX_QUERY_CHARS).trim();
+  }
+
+  function withTimeout(promise, ms) {
+    return Promise.race([promise, sleep(ms).then(() => null)]);
+  }
+
+  function openNextTo(tab, url) {
+    const props = { url };
+    if (tab && tab.id !== undefined && tab.id >= 0) {
+      props.index = tab.index + 1;
+      props.openerTabId = tab.id;
+    }
+    return api.tabs.create(props);
+  }
+
+  async function onMenuClicked(info, tab) {
+    const kind = MENU_KINDS[info.menuItemId];
+    if (!kind) return;
+    const query = await queryFromClick(info, tab);
+    if (!query) return;
+
+    const entry = await withTimeout(findMalEntry(query, kind, true).catch(() => null), MENU_LOOKUP_MS);
+    openNextTo(tab, entry && entry.matched ? entry.url : malSearchUrl(kind, query));
+  }
+
+  if (menus) menus.onClicked.addListener(onMenuClicked);
 })();

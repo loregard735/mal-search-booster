@@ -12,6 +12,10 @@ When you search Google for an anime or manga, the extension:
 3. **Untranslate** — When Google shows the MAL result through its translator ("Traduzido pelo Google"), the boosted result links to the original page with the original title.
 4. **Idempotent** — If a MAL link is already in position 1, nothing changes.
 
+### Context menu
+
+Right-click selected text or a link → **Search on MyAnimeList** → **Anime** / **Manga**. The extension looks up the best-matching entry and opens it in a new tab; if there is no confident match it opens MAL's search page instead. For links it uses the link text, or the URL slug when the text says nothing (e.g. "click here" on `crunchyroll.com/series/…/dr-stone` searches "dr stone"). Menu labels follow the browser language (English / Português).
+
 The extension runs once per Google search results page and does not re-run on dynamic DOM updates.
 
 ## Install
@@ -63,6 +67,7 @@ Add more in the `matches` list of both manifests.
 │   ├── background.js           # Background / service worker (cross-browser)
 │   ├── content-script.js       # Content script (cross-browser)
 │   └── mal-booster.js          # Pure logic module (no browser deps)
+├── _locales/                   # Menu labels (en, pt_BR)
 ├── tests/                      # Unit tests for mal-booster.js
 ├── scripts/build-chrome.js     # Builds chrome-dist/ from src/ + manifest.chrome.json
 ├── manifest.json               # Firefox manifest (MV2)
