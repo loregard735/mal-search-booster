@@ -1,14 +1,32 @@
 {
   "name": "mal-search-booster",
-  "version": "1.0.0",
-  "description": "Firefox extension that boosts MyAnimeList links to the top of Google search results.",
+  "version": "1.1.0",
+  "description": "Cross-browser extension that boosts MyAnimeList links to the top of Google search results.",
   "scripts": {
-    "test": "node --test tests/**/*.test.js"
+    "test": "node --test tests/",
+    "build:firefox": "npx web-ext build",
+    "build:chrome": "node scripts/build-chrome.js",
+    "pack:chrome": "node scripts/build-chrome.js --zip"
   },
   "keywords": [
     "firefox-extension",
+    "chrome-extension",
     "myanimelist",
     "google-search"
   ],
-  "license": "MIT"
+  "license": "MIT",
+  "webExt": {
+    "ignoreFiles": [
+      "chrome",
+      "chrome-dist",
+      "chrome-dist.zip",
+      "data",
+      "scripts",
+      "tests",
+      "*.md",
+      "manifest.chrome.json",
+      "package.json",
+      "package-lock.json"
+    ]
+  }
 }

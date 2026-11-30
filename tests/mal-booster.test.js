@@ -143,3 +143,108 @@ describe('cleanAnimeTitle', () => {
     assert.equal(cleanAnimeTitle('Fullmetal Alchemist: Brotherhood'), 'Fullmetal Alchemist: Brotherhood');
   });
 });
+
+const {
+  cleanSearchQuery,
+  hasAnimeIntent,
+  wantsManga,
+  pickBestJikanEntry,
+  isMalUrl,
+  truncate,
+} = require('../src/mal-booster.js');
+
+describe('MAL URL detection', () => {
+  it('only treats myanimelist.net hosts as MAL', () => {
+    assert.equal(isMalUrl('https://myanimelist.net/anime/20/Naruto'), true);
+    assert.equal(isMalUrl('https://www.reddit.com/r/anime/?ref=myanimelist.net'), false);
+  });
+
+  it('does not boost listing pages like /anime/season', () => {
+    const urls = ['https://myanimelist.net/anime/season/2024/fall', 'https://crunchyroll.com/x'];
+    const action = decideAction({ urls, domains: ['myanimelist.net', 'crunchyroll.com'], query: 'fall anime' });
+    assert.equal(action.type, 'inject');
+    assert.equal(action.fallbackUrl, 'https://myanimelist.net/anime/season/2024/fall');
+  });
+
+  it('matches subdomains of known anime domains', () => {
+    assert.equal(isAnimeRelated(['beta.crunchyroll.com'], KNOWN_ANIME_DOMAINS), true);
+    assert.equal(isAnimeRelated(['notcrunchyroll.com'], KNOWN_ANIME_DOMAINS), false);
+  });
+
+  it('treats explicit "anime" intent in the query as anime-related', () => {
+    const action = decideAction({ urls: ['https://example.com'], domains: ['example.com'], query: 'frieren anime' });
+    assert.equal(action.type, 'inject');
+  });
+});
+
+describe('cleanSearchQuery', () => {
+  it('removes intent and noise words', () => {
+    assert.equal(cleanSearchQuery('naruto anime'), 'naruto');
+    assert.equal(cleanSearchQuery('assistir dr stone dublado online'), 'dr stone');
+    assert.equal(cleanSearchQuery('one piece episodio 1100'), 'one piece');
+    assert.equal(cleanSearchQuery('berserk manga mal'), 'berserk');
+  });
+
+  it('keeps season information and falls back when everything is noise', () => {
+    assert.equal(cleanSearchQuery('dr stone season 2'), 'dr stone season 2');
+    assert.equal(cleanSearchQuery('anime'), 'anime');
+  });
+});
+
+describe('intent helpers', () => {
+  it('detects anime and manga intent', () => {
+    assert.equal(hasAnimeIntent('Frieren Anime'), true);
+    assert.equal(hasAnimeIntent('frieren'), false);
+    assert.equal(wantsManga('berserk manga'), true);
+    assert.equal(wantsManga('berserk'), false);
+  });
+});
+
+describe('pickBestJikanEntry', () => {
+  const response = {
+    data: [
+      { url: 'https://myanimelist.net/anime/1/A', title: 'Something Else' },
+      {
+        url: 'https://myanimelist.net/anime/16498/Shingeki_no_Kyojin',
+        title: 'Shingeki no Kyojin',
+        title_english: 'Attack on Titan',
+        type: 'TV',
+        year: 2013,
+        score: 8.55,
+      },
+    ],
+  };
+
+  it('matches on English/alternative titles', () => {
+    const result = pickBestJikanEntry('attack on titan', response);
+    assert.equal(result.url, 'https://myanimelist.net/anime/16498/Shingeki_no_Kyojin');
+    assert.equal(result.matched, true);
+    assert.equal(result.year, 2013);
+  });
+
+  it('falls back to the first entry as a weak match', () => {
+    const result = pickBestJikanEntry('zzz unknown', response);
+    assert.equal(result.url, 'https://myanimelist.net/anime/1/A');
+    assert.equal(result.matched, false);
+  });
+
+  it('returns null for empty or malformed responses', () => {
+    assert.equal(pickBestJikanEntry('x', { data: [] }), null);
+    assert.equal(pickBestJikanEntry('x', null), null);
+  });
+});
+
+describe('isGoodMatch with non-ASCII titles', () => {
+  it('matches Japanese and accented text', () => {
+    assert.equal(isGoodMatch('進撃の巨人', '進撃の巨人'), true);
+    assert.equal(isGoodMatch('pokémon', 'Pokémon'), true);
+  });
+});
+
+describe('truncate', () => {
+  it('cuts long text at a word boundary with an ellipsis', () => {
+    const out = truncate('word '.repeat(100), 20);
+    assert.ok(out.length <= 21);
+    assert.ok(out.endsWith('…'));
+  });
+});

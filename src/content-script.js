@@ -1,308 +1,310 @@
+// Content script: runs on Google search result pages.
+// Boosts an existing MyAnimeList entry to the top, or injects one resolved
+// through the background script (Jikan API) when the page is anime-related.
+
 (function () {
+  'use strict';
+
+  // Run once per page (guards against double injection).
+  if (window.__malBoosterRan) return;
+  window.__malBoosterRan = true;
+
+  // Firefox exposes `browser` (promise-based); Chrome MV3's `chrome` also
+  // returns promises for runtime.sendMessage.
+  const api = typeof globalThis.browser !== 'undefined' ? globalThis.browser : globalThis.chrome;
+
   const {
     decideAction,
     cleanAnimeTitle,
-    isGoodMatch,
+    hostnameOf,
+    isAnimeRelated,
+    truncate,
     KNOWN_ANIME_DOMAINS,
   } = window.MalBooster;
 
-  const SEARCH_CONTAINER_SELECTOR = '#search, #rso';
-  const RESULT_ANCHOR_SELECTOR = '#search a[href], #rso a[href]';
-  const RESULT_CONTAINER_SELECTOR = '.g, [data-sokoban-container], [data-ved]';
-  const MAX_WAIT_MS = 3000;
-  const POLL_INTERVAL_MS = 200;
+  // Set to true (or run `localStorage.malBoosterDebug = 1` on Google) to log.
+  let DEBUG = false;
+  try {
+    DEBUG = DEBUG || window.localStorage.getItem('malBoosterDebug') === '1';
+  } catch {
+    // storage may be blocked
+  }
+  const log = (...args) => { if (DEBUG) console.log('[MAL Booster]', ...args); };
 
-  function waitForSearchContainer() {
+  const CONTAINER_SELECTORS = ['#rso', '#search'];
+  const MAX_WAIT_MS = 5000;
+  const MAX_FALLBACK_QUERIES = 2;
+  const SNIPPET_MAX_CHARS = 220;
+
+  function findContainer() {
+    for (const selector of CONTAINER_SELECTORS) {
+      const el = document.querySelector(selector);
+      if (el) return el;
+    }
+    return null;
+  }
+
+  function waitForContainer() {
+    const existing = findContainer();
+    if (existing && existing.querySelector('a h3')) return Promise.resolve(existing);
+
     return new Promise((resolve) => {
-      const existing = document.querySelector(SEARCH_CONTAINER_SELECTOR);
-      if (existing) {
-        resolve(existing);
-        return;
-      }
-
-      const start = Date.now();
-      const interval = setInterval(() => {
-        const container = document.querySelector(SEARCH_CONTAINER_SELECTOR);
-        if (container || Date.now() - start > MAX_WAIT_MS) {
-          clearInterval(interval);
+      const observer = new MutationObserver(() => {
+        const container = findContainer();
+        if (container && container.querySelector('a h3')) {
+          observer.disconnect();
+          clearTimeout(timer);
           resolve(container);
         }
-      }, POLL_INTERVAL_MS);
+      });
+      const timer = setTimeout(() => {
+        observer.disconnect();
+        resolve(findContainer());
+      }, MAX_WAIT_MS);
+      observer.observe(document.documentElement, { childList: true, subtree: true });
     });
   }
 
   function getSearchQuery() {
-    const input = document.querySelector('input[name="q"]');
-    if (input && input.value) return input.value;
-
-    const params = new URLSearchParams(window.location.search);
-    return params.get('q') || '';
+    // The URL is the source of truth; the input may be edited but not submitted.
+    const fromUrl = new URLSearchParams(window.location.search).get('q');
+    if (fromUrl) return fromUrl.trim();
+    const input = document.querySelector('textarea[name="q"], input[name="q"]');
+    return input && input.value ? input.value.trim() : '';
   }
 
-  function isInternalGoogleLink(url) {
-    return (
-      url.startsWith('/') ||
-      url.startsWith('#') ||
-      url.startsWith('https://www.google.') ||
-      url.startsWith('https://support.google.') ||
-      url.startsWith('https://accounts.google.') ||
-      url.includes('/search?')
-    );
-  }
-
-  function extractDomain(url) {
+  // Google sometimes wraps result links in /url?q=<target>.
+  function resolveHref(anchor) {
+    const href = anchor.href;
     try {
-      return new URL(url).hostname.replace(/^www\./, '');
+      const parsed = new URL(href);
+      if (/(^|\.)google\./.test(parsed.hostname) && parsed.pathname === '/url') {
+        return parsed.searchParams.get('q') || parsed.searchParams.get('url') || href;
+      }
     } catch {
-      return '';
+      // ignore
     }
+    return href;
   }
 
-  function getOrganicResults() {
-    const anchors = Array.from(document.querySelectorAll(RESULT_ANCHOR_SELECTOR));
+  function isGoogleHost(domain) {
+    return /(^|\.)google\.[a-z.]+$/.test(domain) || domain.endsWith('.googleusercontent.com');
+  }
+
+  // Organic results are links that wrap an <h3> title.
+  function getOrganicResults(container) {
     const results = [];
-    const seenUrls = new Set();
+    const seen = new Set();
 
-    for (const anchor of anchors) {
-      const href = anchor.href;
-      if (!href || isInternalGoogleLink(href)) continue;
-      if (seenUrls.has(href)) continue;
-      seenUrls.add(href);
+    for (const h3 of container.querySelectorAll('a h3')) {
+      const anchor = h3.closest('a[href]');
+      if (!anchor) continue;
+      const url = resolveHref(anchor);
+      const domain = hostnameOf(url);
+      if (!domain || isGoogleHost(domain) || seen.has(url)) continue;
+      seen.add(url);
 
-      const resultElement = anchor.closest(RESULT_CONTAINER_SELECTOR) || anchor.closest('div');
       results.push({
-        element: resultElement,
-        url: href,
-        domain: extractDomain(href),
+        url,
+        domain,
+        title: h3.textContent.trim(),
+        h3,
+        element: anchor.closest('.MjjYud') || anchor.closest('.g') || topLevelChild(anchor, container),
       });
     }
-
     return results;
   }
 
-  function deriveFallbackQueries(results) {
-    const queries = [];
-    const seen = new Set();
-
-    for (const result of results) {
-      if (!KNOWN_ANIME_DOMAINS.includes(result.domain)) continue;
-      if (!result.element) continue;
-
-      const titleEl = result.element.querySelector('h3');
-      if (!titleEl) continue;
-
-      const cleaned = cleanAnimeTitle(titleEl.textContent.trim());
-      if (!cleaned || cleaned === getSearchQuery()) continue;
-      if (seen.has(cleaned)) continue;
-      seen.add(cleaned);
-      queries.push(cleaned);
-    }
-
-    return queries;
+  function topLevelChild(node, container) {
+    let el = node;
+    while (el && el.parentElement !== container) el = el.parentElement;
+    return el;
   }
 
-  function findResultElement(results, url) {
-    const found = results.find((r) => r.url === url);
-    return found ? found.element : null;
-  }
-
-  function boostResult(url, results) {
-    const resultElement = findResultElement(results, url);
-    if (!resultElement) return false;
-
-    const container = document.querySelector(SEARCH_CONTAINER_SELECTOR);
-    if (!container) return false;
-
-    const firstResult = container.querySelector(RESULT_CONTAINER_SELECTOR);
-    if (firstResult === resultElement) return true; // already first
-
-    container.insertBefore(resultElement, firstResult);
+  function moveToTop(element, container) {
+    if (!element || !container.contains(element)) return false;
+    if (container.firstElementChild === element) return true;
+    container.prepend(element);
     return true;
   }
 
-  function createInjectedResult(url, sourceResult) {
-    let title = url;
-    let snippet = 'MyAnimeList result';
-    let displayUrl = url;
+  function deriveFallbackQueries(results, query) {
+    const queries = [];
+    const seen = new Set([query.toLowerCase()]);
 
+    for (const result of results) {
+      if (!isAnimeRelated([result.domain], KNOWN_ANIME_DOMAINS)) continue;
+      const cleaned = cleanAnimeTitle(result.title);
+      if (!cleaned || seen.has(cleaned.toLowerCase())) continue;
+      seen.add(cleaned.toLowerCase());
+      queries.push(cleaned);
+      if (queries.length >= MAX_FALLBACK_QUERIES) break;
+    }
+    return queries;
+  }
+
+  async function resolveEntry(queries) {
+    let weak = null;
+    for (const query of queries) {
+      try {
+        const response = await api.runtime.sendMessage({ action: 'findMalUrl', query });
+        log('Lookup', query, '->', response);
+        if (!response || !response.url) continue;
+        if (response.matched) return response;
+        if (!weak) weak = response;
+      } catch (error) {
+        log('Lookup failed for', query, error);
+      }
+    }
+    return weak;
+  }
+
+  // Copy the look of a native result so the injected one blends in with
+  // Google's current theme (light/dark) instead of hard-coding colors.
+  function sampleStyles(results) {
+    const sample = results[0];
+    const styles = {};
+    if (!sample) return styles;
+    const h3Style = getComputedStyle(sample.h3);
+    styles.title = {
+      color: h3Style.color,
+      fontSize: h3Style.fontSize,
+      fontFamily: h3Style.fontFamily,
+      fontWeight: h3Style.fontWeight,
+      lineHeight: h3Style.lineHeight,
+    };
+    const block = sample.element || sample.h3.parentElement;
+    const cite = block && block.querySelector('cite');
+    if (cite) styles.cite = { color: getComputedStyle(cite).color };
+    const snippet = block && block.querySelector('.VwiC3b, [data-sncf]');
+    if (snippet) {
+      const s = getComputedStyle(snippet);
+      styles.snippet = { color: s.color, fontSize: s.fontSize, lineHeight: s.lineHeight };
+    }
+    return styles;
+  }
+
+  function applyStyles(el, styles) {
+    if (styles) Object.assign(el.style, styles);
+  }
+
+  function describeEntry(entry) {
+    const parts = [];
+    if (entry.type) parts.push(entry.type);
+    if (entry.year) parts.push(String(entry.year));
+    if (entry.score) parts.push(`★ ${entry.score.toFixed(2)}`);
+    return parts.join(' · ');
+  }
+
+  function createInjectedResult(entry, styles) {
+    let displayUrl = entry.url;
     try {
-      const parsed = new URL(url);
-      const pathTitle = decodeURIComponent(parsed.pathname.split('/').pop() || url).replace(/_/g, ' ');
-      title = pathTitle;
-      displayUrl = parsed.hostname + parsed.pathname;
+      const parsed = new URL(entry.url);
+      const segments = parsed.pathname.split('/').filter(Boolean).slice(0, 2);
+      displayUrl = [parsed.hostname, ...segments].join(' › ');
     } catch {
-      // keep defaults
+      // keep raw URL
     }
 
-    if (sourceResult) {
-      const titleEl = sourceResult.querySelector('h3');
-      const snippetEl = sourceResult.querySelector('[data-sncf], .VwiC3b, .s3v94d, .s3v94d-TvC9e');
-      if (titleEl) title = cleanAnimeTitle(titleEl.textContent);
-      if (snippetEl) snippet = snippetEl.textContent;
-    }
-
-    // Use a clone when possible, but strip injected clones down to a consistent shape
-    // so they always look like a standard text result.
     const wrapper = document.createElement('div');
-    wrapper.className = sourceResult ? sourceResult.className : 'g';
-    wrapper.style.marginBottom = '12px';
-
-    const anchorWrapper = document.createElement('div');
-    anchorWrapper.className = 'yuRUbf';
+    wrapper.className = 'MjjYud';
+    wrapper.dataset.malBooster = 'injected';
+    wrapper.style.margin = '0 0 30px 0';
 
     const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.target = '_blank';
-    anchor.rel = 'noopener';
+    anchor.href = entry.url;
     anchor.style.textDecoration = 'none';
+    anchor.style.display = 'block';
 
     const siteLine = document.createElement('div');
-    siteLine.className = 'TbwUpd NJjxre';
-    siteLine.style.display = 'flex';
-    siteLine.style.alignItems = 'center';
-    siteLine.style.gap = '8px';
-    siteLine.style.marginBottom = '2px';
+    Object.assign(siteLine.style, {
+      display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px',
+    });
 
     const favicon = document.createElement('img');
     favicon.src = 'https://myanimelist.net/favicon.ico';
-    favicon.width = 16;
-    favicon.height = 16;
-    favicon.style.display = 'inline-block';
-    favicon.style.flexShrink = '0';
+    favicon.alt = '';
+    favicon.width = 18;
+    favicon.height = 18;
+    favicon.style.borderRadius = '50%';
     siteLine.appendChild(favicon);
 
-    const siteName = document.createElement('span');
-    siteName.className = 'VuuXrf';
+    const siteText = document.createElement('div');
+    const siteName = document.createElement('div');
     siteName.textContent = 'MyAnimeList';
-    siteName.style.color = '#202124';
-    siteLine.appendChild(siteName);
-
+    siteName.style.fontSize = '14px';
+    applyStyles(siteName, styles.snippet && { color: styles.snippet.color });
+    const cite = document.createElement('cite');
+    cite.textContent = displayUrl;
+    Object.assign(cite.style, { fontStyle: 'normal', fontSize: '12px' });
+    applyStyles(cite, styles.cite);
+    siteText.append(siteName, cite);
+    siteLine.appendChild(siteText);
     anchor.appendChild(siteLine);
 
-    const titleEl = document.createElement('h3');
-    titleEl.className = 'LC20lb MBeuO DKV0Md';
-    titleEl.textContent = title;
-    titleEl.style.fontSize = '20px';
-    titleEl.style.fontWeight = '400';
-    titleEl.style.margin = '0 0 2px 0';
-    titleEl.style.color = '#8ab4f8';
-    anchor.appendChild(titleEl);
+    const title = document.createElement('h3');
+    title.textContent = entry.titleEnglish && entry.titleEnglish !== entry.title
+      ? `${entry.title} (${entry.titleEnglish})`
+      : entry.title || displayUrl;
+    Object.assign(title.style, { margin: '0', fontSize: '20px', fontWeight: '400' });
+    applyStyles(title, styles.title);
+    anchor.appendChild(title);
+    wrapper.appendChild(anchor);
 
-    const urlLine = document.createElement('div');
-    urlLine.className = 'TbwUpd NJjxre';
-
-    const urlCite = document.createElement('cite');
-    urlCite.className = 'iUh30 qLRx3b tjvcx';
-    urlCite.textContent = displayUrl;
-    urlCite.style.color = '#dadce0';
-    urlCite.style.fontSize = '14px';
-    urlCite.style.fontStyle = 'normal';
-    urlLine.appendChild(urlCite);
-
-    anchor.appendChild(urlLine);
-    anchorWrapper.appendChild(anchor);
-    wrapper.appendChild(anchorWrapper);
-
-    const snippetEl = document.createElement('div');
-    snippetEl.className = 'VwiC3b yXK7lf MUxGbd yDYNvb lyLwlc lEBKkf';
-    snippetEl.textContent = snippet;
-    snippetEl.style.color = '#bdc1c6';
-    snippetEl.style.fontSize = '14px';
-    snippetEl.style.lineHeight = '1.58';
-    wrapper.appendChild(snippetEl);
+    const meta = describeEntry(entry);
+    const synopsis = truncate(entry.synopsis, SNIPPET_MAX_CHARS);
+    if (meta || synopsis) {
+      const snippet = document.createElement('div');
+      Object.assign(snippet.style, { fontSize: '14px', lineHeight: '22px', marginTop: '4px' });
+      applyStyles(snippet, styles.snippet);
+      if (meta) {
+        const metaEl = document.createElement('span');
+        metaEl.textContent = synopsis ? `${meta} — ` : meta;
+        metaEl.style.opacity = '0.8';
+        snippet.appendChild(metaEl);
+      }
+      if (synopsis) snippet.appendChild(document.createTextNode(synopsis));
+      wrapper.appendChild(snippet);
+    }
 
     return wrapper;
   }
 
-  function injectResult(url, results) {
-    const container = document.querySelector(SEARCH_CONTAINER_SELECTOR);
-    if (!container) return false;
-
-    const firstResult = container.querySelector(RESULT_CONTAINER_SELECTOR);
-    const injected = createInjectedResult(url, firstResult);
-
-    if (firstResult) {
-      container.insertBefore(injected, firstResult);
-    } else {
-      container.prepend(injected);
-    }
-
-    return true;
-  }
-
-  async function fetchInjectionUrl(queries) {
-    let firstCandidate = null;
-
-    for (let i = 0; i < queries.length; i++) {
-      const query = queries[i];
-      console.log('[MAL Booster] Asking background to find MAL URL for:', query);
-      try {
-        const response = await browser.runtime.sendMessage({
-          action: 'findMalUrl',
-          query: query,
-        });
-        console.log('[MAL Booster] Background response for', query, ':', response);
-        if (response && response.url) {
-          if (isGoodMatch(query, response.title || '')) {
-            console.log('[MAL Booster] Good match:', response.url);
-            return response.url;
-          }
-          console.log('[MAL Booster] Weak match, remembering as fallback:', response.url);
-          if (!firstCandidate) firstCandidate = response.url;
-        }
-      } catch (error) {
-        console.error('[MAL Booster] Injection fetch failed for', query, ':', error);
-      }
-
-      // Small delay to respect Jikan rate limits (3 requests/sec).
-      if (i < queries.length - 1) {
-        await new Promise((resolve) => setTimeout(resolve, 350));
-      }
-    }
-    // Return the first weak match if no good match was found.
-    return firstCandidate;
-  }
-
   async function run() {
-    console.log('[MAL Booster] Content script started');
-    const container = await waitForSearchContainer();
-    console.log('[MAL Booster] Search container found:', !!container);
-    if (!container) return;
+    const container = await waitForContainer();
+    if (!container) return log('No results container');
+    if (container.querySelector('[data-mal-booster]')) return;
 
     const query = getSearchQuery();
-    console.log('[MAL Booster] Query:', query);
     if (!query) return;
 
-    const results = getOrganicResults();
+    const results = getOrganicResults(container);
     const urls = results.map((r) => r.url);
     const domains = results.map((r) => r.domain);
-    console.log('[MAL Booster] Organic results:', results.length, urls, domains);
-
     const action = decideAction({ urls, domains, query });
-    console.log('[MAL Booster] Action:', action);
+    log('Query:', query, 'results:', domains, 'action:', action);
 
     if (action.type === 'boost') {
-      const boosted = boostResult(action.url, results);
-      console.log('[MAL Booster] Boost result:', boosted);
-    } else if (action.type === 'inject') {
-      const fallbackQueries = deriveFallbackQueries(results);
-      const queries = [action.query, ...fallbackQueries];
-      console.log('[MAL Booster] Fetching MAL URL for queries:', queries);
-      const injectedUrl = await fetchInjectionUrl(queries);
-      console.log('[MAL Booster] Injected URL:', injectedUrl);
-      if (injectedUrl) {
-        const injected = injectResult(injectedUrl, results);
-        console.log('[MAL Booster] Inject result:', injected);
-      } else if (action.fallbackUrl) {
-        const boosted = boostResult(action.fallbackUrl, results);
-        console.log('[MAL Booster] Fallback boost result:', boosted);
-      }
-    } else {
-      console.log('[MAL Booster] No action taken');
+      const target = results.find((r) => r.url === action.url);
+      log('Boost:', moveToTop(target && target.element, container));
+      return;
+    }
+
+    if (action.type !== 'inject') return;
+
+    const queries = [action.query, ...deriveFallbackQueries(results, action.query)];
+    const entry = await resolveEntry(queries);
+    if (entry && entry.url) {
+      // Already on the page under a different URL form (e.g. trailing slug)?
+      const existing = results.find((r) => r.url.split(/[?#]/)[0].startsWith(entry.url));
+      if (existing && moveToTop(existing.element, container)) return log('Boosted existing');
+      container.prepend(createInjectedResult(entry, sampleStyles(results)));
+      log('Injected:', entry.url);
+    } else if (action.fallbackUrl) {
+      const target = results.find((r) => r.url === action.fallbackUrl);
+      log('Fallback boost:', moveToTop(target && target.element, container));
     }
   }
 
-  run().catch((error) => {
-    console.error('[MAL Booster] Unexpected error:', error);
-  });
+  run().catch((error) => console.error('[MAL Booster] Unexpected error:', error));
 })();
