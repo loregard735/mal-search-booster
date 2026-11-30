@@ -12,7 +12,7 @@
     }
   },
   "name": "MAL Search Booster",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "Puts MyAnimeList at the top of Google anime/manga searches and adds a right-click \"Search on MyAnimeList\" menu. Not affiliated with MyAnimeList.",
   "homepage_url": "https://github.com/loregard735/mal-search-booster",
   "icons": {

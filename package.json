@@ -1,6 +1,6 @@
 {
   "name": "mal-search-booster",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "Firefox extension that boosts MyAnimeList links to the top of Google search results.",
   "scripts": {
     "test": "node --test tests/",

@@ -4,9 +4,9 @@ Everything needed to publish **MAL Search Booster** on addons.mozilla.org (liste
 Copy each field into the Developer Hub form. English is the default locale; Portuguese (pt-BR) is
 an optional translation (Developer Hub › Edit Product Page › language selector).
 
-- **Upload file:** `web-ext-artifacts/mal_search_booster-1.6.0.zip` (built with `npm run build`)
+- **Upload file:** `web-ext-artifacts/mal_search_booster-1.6.1.zip` (built with `npm run build`)
 - **Add-on ID:** `mal-search-booster@example.com` (existing add-on; submit as a *new version*)
-- **Version:** 1.6.0 (1.5.0 was already used on the unlisted channel; versions can't repeat)
+- **Version:** 1.6.1 (1.5.0 and 1.6.0 were already used on the unlisted channel; versions can't repeat, across channels too)
 
 ---
 
@@ -14,7 +14,7 @@ an optional translation (Developer Hub › Edit Product Page › language select
 
 1. https://addons.mozilla.org/developers/addons → **MAL Search Booster** → **New Version** (not "Submit a New Add-on", since the ID already exists).
 2. **How to distribute:** *On this site* (listed).
-3. Upload `mal_search_booster-1.6.0.zip`. Validation should pass with 0 errors/warnings.
+3. Upload `mal_search_booster-1.6.1.zip`. Validation should pass with 0 errors/warnings.
 4. **Source code:** answer **No**. The code isn't minified, bundled or transpiled.
 5. Fill in the product page (section 2) and version notes (section 6).
 6. Submit. Automatic validation is immediate; human review can take a few hours to a few days.
@@ -205,7 +205,7 @@ Debug logging can be enabled on Google with: localStorage.malBoosterDebug = '1'
 
 ---
 
-## 6. Version notes (release notes for 1.6.0)
+## 6. Version notes (release notes for 1.6.1)
 
 **English**
 ```
