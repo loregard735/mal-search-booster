@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "MAL Search Booster",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Boosts MyAnimeList links to the top of Google search results.",
   "background": {
     "service_worker": "src/background.js"
@@ -43,6 +43,7 @@
     }
   ],
   "host_permissions": [
+    "https://myanimelist.net/search/prefix.json*",
     "https://api.jikan.moe/v4/*"
   ]
 }

@@ -167,21 +167,87 @@
           ? entry.published.prop.from.year : null),
       score: typeof entry.score === 'number' ? entry.score : null,
       synopsis: entry.synopsis || '',
+      thumbnail: (entry.images && entry.images.jpg && entry.images.jpg.image_url) || '',
       matched,
     };
   }
 
-  // Picks the first Jikan entry (Jikan already sorts by relevance) whose
-  // title or any alternative title matches the query; otherwise the first
-  // entry, flagged as a weak match.
+  function isExactMatch(query, title) {
+    const q = tokenize(query).join(' ');
+    return q.length > 0 && q === tokenize(title).join(' ');
+  }
+
+  // Search APIs already sort by relevance. Prefer an entry whose title (or
+  // any alternative title) equals the query, then one containing every query
+  // word, then the first entry, flagged as a weak match.
+  // ("dr stone" -> "Dr. Stone", not the higher-ranked "Dr. Stone: Stone Wars")
+  function pickBest(query, entries, titlesOf) {
+    if (entries.length === 0) return null;
+    const exact = entries.find((e) => titlesOf(e).some((t) => isExactMatch(query, t)));
+    if (exact) return { entry: exact, matched: true };
+    const good = entries.find((e) => titlesOf(e).some((t) => isGoodMatch(query, t)));
+    if (good) return { entry: good, matched: true };
+    return { entry: entries[0], matched: false };
+  }
+
   function pickBestJikanEntry(query, response) {
     if (!response || !Array.isArray(response.data)) return null;
-    const entries = response.data.filter((e) => e && e.url);
-    if (entries.length === 0) return null;
+    const best = pickBest(query, response.data.filter((e) => e && e.url), entryTitles);
+    return best ? toResult(best.entry, best.matched) : null;
+  }
 
-    const good = entries.find((entry) =>
-      entryTitles(entry).some((title) => isGoodMatch(query, title)));
-    return good ? toResult(good, true) : toResult(entries[0], false);
+  // MyAnimeList's own autocomplete endpoint:
+  // https://myanimelist.net/search/prefix.json?type=anime&keyword=...&v=1
+  function pickBestMalPrefixEntry(query, response) {
+    if (!response || !Array.isArray(response.categories)) return null;
+    const items = [];
+    for (const category of response.categories) {
+      if (category && Array.isArray(category.items)) items.push(...category.items);
+    }
+    const best = pickBest(query, items.filter((i) => i && i.url && isMalUrl(i.url)),
+      (i) => [i.name].filter(Boolean));
+    if (!best) return null;
+    const { entry, matched } = best;
+    const payload = entry.payload || {};
+    const score = parseFloat(payload.score);
+    return {
+      url: entry.url,
+      title: entry.name || '',
+      titleEnglish: '',
+      type: payload.media_type || '',
+      year: Number(payload.start_year) || null,
+      score: Number.isFinite(score) && score > 0 ? score : null,
+      status: payload.status || '',
+      synopsis: '',
+      thumbnail: entry.image_url || entry.thumbnail_url || '',
+      matched,
+    };
+  }
+
+  // Google shows some results through its translator. Returns the original
+  // URL for translate.google.*/translate?u=... and *.translate.goog links,
+  // or null when the URL is not a translation proxy.
+  function untranslateUrl(url) {
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch {
+      return null;
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (/^translate\.google\./.test(host) && parsed.pathname === '/translate') {
+      return parsed.searchParams.get('u') || null;
+    }
+    if (host.endsWith('.translate.goog')) {
+      const encoded = host.slice(0, -'.translate.goog'.length);
+      const originalHost = encoded.split('--').map((part) => part.replace(/-/g, '.')).join('-');
+      for (const key of [...parsed.searchParams.keys()]) {
+        if (key.startsWith('_x_tr_')) parsed.searchParams.delete(key);
+      }
+      const search = parsed.searchParams.toString();
+      return `https://${originalHost}${parsed.pathname}${search ? '?' + search : ''}${parsed.hash}`;
+    }
+    return null;
   }
 
   function parseMalLinkFromJikanResponse(response) {
@@ -237,6 +303,8 @@
     wantsManga,
     cleanSearchQuery,
     pickBestJikanEntry,
+    pickBestMalPrefixEntry,
+    untranslateUrl,
     parseMalLinkFromJikanResponse,
     cleanAnimeTitle,
     isGoodMatch,

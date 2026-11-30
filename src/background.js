@@ -1,5 +1,6 @@
 // Background script (Firefox MV2 event page) / service worker (Chrome MV3).
-// Resolves a search query to a MyAnimeList entry through the Jikan API.
+// Resolves a search query to a MyAnimeList entry, using MyAnimeList's own
+// search (autocomplete) endpoint first and the Jikan API as a fallback.
 // Requests run here instead of the content script so they are not subject
 // to Google's page CSP and are made with the extension's host permission.
 
@@ -11,12 +12,16 @@ if (typeof importScripts === 'function' && typeof self.MalBooster === 'undefined
 
 (function () {
   const api = typeof browser !== 'undefined' ? browser : chrome;
-  const { cleanSearchQuery, pickBestJikanEntry, wantsManga } = self.MalBooster;
+  const {
+    cleanSearchQuery, pickBestJikanEntry, pickBestMalPrefixEntry, wantsManga,
+  } = self.MalBooster;
 
+  const MAL_PREFIX = 'https://myanimelist.net/search/prefix.json';
   const JIKAN_BASE = 'https://api.jikan.moe/v4';
   const RESULTS_PER_SEARCH = 5;
-  const REQUEST_GAP_MS = 400; // Jikan allows ~3 req/s
+  const REQUEST_GAP_MS = 400; // be polite; Jikan allows ~3 req/s
   const RETRY_AFTER_MS = 1200;
+  const REQUEST_TIMEOUT_MS = 5000; // an unreachable API must not stall the page
   const CACHE_TTL_MS = 30 * 60 * 1000;
   const CACHE_MAX = 200;
 
@@ -43,7 +48,10 @@ if (typeof importScripts === 'function' && typeof self.MalBooster === 'undefined
 
   async function fetchJson(url, attempt = 0) {
     try {
-      const response = await throttled(() => fetch(url, { credentials: 'omit' }));
+      const response = await throttled(() => fetch(url, {
+        credentials: 'omit',
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      }));
       if (response.status === 429 && attempt === 0) {
         await sleep(RETRY_AFTER_MS);
         return fetchJson(url, 1);
@@ -51,12 +59,18 @@ if (typeof importScripts === 'function' && typeof self.MalBooster === 'undefined
       if (!response.ok) return null;
       return await response.json();
     } catch (error) {
-      console.warn('[MAL Booster] Jikan request failed:', url, error);
+      console.warn('[MAL Booster] Request failed:', url, error);
       return null;
     }
   }
 
-  async function search(kind, query) {
+  async function searchMal(kind, query) {
+    if (query.length < 3) return null; // MAL's prefix search needs 3+ chars
+    const url = `${MAL_PREFIX}?type=${kind}&keyword=${encodeURIComponent(query)}&v=1`;
+    return pickBestMalPrefixEntry(query, await fetchJson(url));
+  }
+
+  async function searchJikan(kind, query) {
     const url = `${JIKAN_BASE}/${kind}?q=${encodeURIComponent(query)}&limit=${RESULTS_PER_SEARCH}`;
     return pickBestJikanEntry(query, await fetchJson(url));
   }
@@ -72,16 +86,21 @@ if (typeof importScripts === 'function' && typeof self.MalBooster === 'undefined
     const kinds = wantsManga(rawQuery) ? ['manga', 'anime'] : ['anime', 'manga'];
     let weak = null;
     let result = null;
+    outer:
     for (const kind of kinds) {
-      const found = await search(kind, query);
-      if (found && found.matched) {
-        result = found;
-        break;
+      for (const search of [searchMal, searchJikan]) {
+        const found = await search(kind, query);
+        if (found && found.matched) {
+          result = found;
+          break outer;
+        }
+        if (found && !weak) weak = found;
       }
-      if (found && !weak) weak = found;
     }
     result = result || weak;
 
+    // Don't cache total failures (e.g. network down) so a reload can retry.
+    if (!result) return null;
     if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value);
     cache.set(key, { at: Date.now(), result });
     return result;

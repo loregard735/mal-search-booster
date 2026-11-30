@@ -7,9 +7,10 @@ Browser extension that boosts [MyAnimeList](https://myanimelist.net) links to th
 When you search Google for an anime or manga, the extension:
 
 1. **Boost** — If a MAL entry page (`/anime/<id>` or `/manga/<id>`) already exists in the results, it moves it to the top position (anime preferred over manga).
-2. **Inject** — If no MAL entry is present but the search looks anime-related (a known anime domain like Crunchyroll/AniList is in the results, any MAL link is present, or the query says "anime"/"manga"), the extension queries the [Jikan API](https://jikan.moe/) for the matching MAL entry and inserts it at the top, with type, year, score and synopsis. Noise words like "assistir", "dublado" or "episodio 12" are stripped before searching, and alternative titles (e.g. "Attack on Titan" ↔ "Shingeki no Kyojin") are considered. Queries containing "manga" search manga first.
-   If Jikan finds nothing, any other existing MAL link is boosted instead.
-3. **Idempotent** — If a MAL link is already in position 1, nothing changes.
+2. **Inject** — If no MAL entry is present but the search looks anime-related (a known anime domain like Crunchyroll/AniList is in the results, any MAL link is present, or the query says "anime"/"manga"), the extension looks up the matching entry with MyAnimeList's own search (falling back to the [Jikan API](https://jikan.moe/)) and inserts it at the top, with type, year, status, score and cover. Noise words like "assistir", "dublado" or "episodio 12" are stripped before searching, and alternative titles (e.g. "Attack on Titan" ↔ "Shingeki no Kyojin") are considered. Queries containing "manga" search manga first.
+   If nothing is found, any other existing MAL link is boosted instead.
+3. **Untranslate** — When Google shows the MAL result through its translator ("Traduzido pelo Google"), the boosted result links to the original page with the original title.
+4. **Idempotent** — If a MAL link is already in position 1, nothing changes.
 
 The extension runs once per Google search results page and does not re-run on dynamic DOM updates.
 
@@ -84,7 +85,7 @@ Logging is off by default. To see what the extension decides on a results page, 
 ## Privacy
 
 - No data collection, no tracking, no analytics.
-- The only external request is to `api.jikan.moe` (a public third-party MyAnimeList API) when injecting a missing MAL result.
+- The only external requests are to `myanimelist.net/search/prefix.json` (MAL's search) and, as a fallback, `api.jikan.moe` (a public third-party MAL API), and only when injecting a missing MAL result. Only the search query is sent; no cookies.
 - Source is fully open — inspect `src/` to verify.
 
 ## License

@@ -248,3 +248,66 @@ describe('truncate', () => {
     assert.ok(out.endsWith('…'));
   });
 });
+
+const { pickBestMalPrefixEntry, untranslateUrl } = require('../src/mal-booster.js');
+
+describe('pickBestMalPrefixEntry', () => {
+  // Trimmed real response from myanimelist.net/search/prefix.json?type=anime&keyword=dr%20stone
+  const response = {
+    categories: [{
+      type: 'anime',
+      items: [
+        { id: 40852, name: 'Dr. Stone: Stone Wars', url: 'https://myanimelist.net/anime/40852/Dr_Stone__Stone_Wars', payload: { media_type: 'TV', start_year: 2021, score: '8.15', status: 'Finished Airing' } },
+        { id: 38691, name: 'Dr. Stone', url: 'https://myanimelist.net/anime/38691/Dr_Stone', image_url: 'https://cdn.myanimelist.net/x.webp', payload: { media_type: 'TV', start_year: 2019, score: '8.26', status: 'Finished Airing' } },
+      ],
+    }],
+  };
+
+  it('prefers an exact title match over a higher-ranked partial one', () => {
+    const r = pickBestMalPrefixEntry('dr stone', response);
+    assert.equal(r.url, 'https://myanimelist.net/anime/38691/Dr_Stone');
+    assert.equal(r.matched, true);
+    assert.equal(r.year, 2019);
+    assert.equal(r.score, 8.26);
+    assert.equal(r.type, 'TV');
+    assert.equal(r.thumbnail, 'https://cdn.myanimelist.net/x.webp');
+  });
+
+  it('falls back to a partial match, then to the first item', () => {
+    assert.equal(pickBestMalPrefixEntry('stone wars', response).url, 'https://myanimelist.net/anime/40852/Dr_Stone__Stone_Wars');
+    const weak = pickBestMalPrefixEntry('senku', response);
+    assert.equal(weak.matched, false);
+    assert.equal(weak.url, 'https://myanimelist.net/anime/40852/Dr_Stone__Stone_Wars');
+  });
+
+  it('returns null for empty or malformed responses', () => {
+    assert.equal(pickBestMalPrefixEntry('x', { categories: [] }), null);
+    assert.equal(pickBestMalPrefixEntry('x', { errors: [] }), null);
+    assert.equal(pickBestMalPrefixEntry('x', null), null);
+  });
+});
+
+describe('untranslateUrl', () => {
+  it('unwraps translate.google.com links', () => {
+    assert.equal(
+      untranslateUrl('https://translate.google.com/translate?u=https://myanimelist.net/anime/47917/Bocchi_the_Rock&hl=pt&sl=en&tl=pt&client=srp'),
+      'https://myanimelist.net/anime/47917/Bocchi_the_Rock',
+    );
+  });
+
+  it('unwraps *.translate.goog links', () => {
+    assert.equal(
+      untranslateUrl('https://myanimelist-net.translate.goog/anime/47917/Bocchi_the_Rock?_x_tr_sl=en&_x_tr_tl=pt&_x_tr_hl=pt-BR'),
+      'https://myanimelist.net/anime/47917/Bocchi_the_Rock',
+    );
+    assert.equal(
+      untranslateUrl('https://bocchi--the--rock-fandom-com.translate.goog/wiki/X?_x_tr_sl=en'),
+      'https://bocchi-the-rock.fandom.com/wiki/X',
+    );
+  });
+
+  it('returns null for normal links', () => {
+    assert.equal(untranslateUrl('https://myanimelist.net/anime/1'), null);
+    assert.equal(untranslateUrl('not a url'), null);
+  });
+});

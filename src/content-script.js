@@ -19,6 +19,7 @@
     hostnameOf,
     isAnimeRelated,
     truncate,
+    untranslateUrl,
     KNOWN_ANIME_DOMAINS,
   } = window.MalBooster;
 
@@ -92,27 +93,59 @@
   }
 
   // Organic results are links that wrap an <h3> title.
+  // Results Google shows through its translator ("Traduzido pelo Google")
+  // are mapped back to the original URL. Google keeps a hidden copy of the
+  // untranslated link in the same block; its title is kept as originalTitle.
   function getOrganicResults(container) {
     const results = [];
-    const seen = new Set();
+    const byUrl = new Map();
 
     for (const h3 of container.querySelectorAll('a h3')) {
       const anchor = h3.closest('a[href]');
       if (!anchor) continue;
-      const url = resolveHref(anchor);
+      let url = resolveHref(anchor);
+      const original = untranslateUrl(url);
+      if (original) url = original;
       const domain = hostnameOf(url);
-      if (!domain || isGoogleHost(domain) || seen.has(url)) continue;
-      seen.add(url);
+      if (!domain || isGoogleHost(domain)) continue;
 
-      results.push({
+      const title = h3.textContent.trim();
+      const existing = byUrl.get(url);
+      if (existing) {
+        if (existing.translated && !original && !existing.originalTitle) {
+          existing.originalTitle = title;
+        }
+        continue;
+      }
+
+      const result = {
         url,
         domain,
-        title: h3.textContent.trim(),
+        title,
         h3,
+        anchor,
+        translated: Boolean(original),
+        originalTitle: '',
         element: anchor.closest('.MjjYud') || anchor.closest('.g') || topLevelChild(anchor, container),
-      });
+      };
+      byUrl.set(url, result);
+      results.push(result);
     }
     return results;
+  }
+
+  // Point a translated result at the original page, with its original title.
+  function untranslate(result) {
+    if (!result || !result.translated) return;
+    result.anchor.href = result.url;
+    result.anchor.removeAttribute('ping');
+    if (result.originalTitle) result.h3.textContent = result.originalTitle;
+  }
+
+  function boost(result, container) {
+    if (!result) return false;
+    untranslate(result);
+    return moveToTop(result.element, container);
   }
 
   function topLevelChild(node, container) {
@@ -192,6 +225,7 @@
     const parts = [];
     if (entry.type) parts.push(entry.type);
     if (entry.year) parts.push(String(entry.year));
+    if (entry.status) parts.push(entry.status);
     if (entry.score) parts.push(`★ ${entry.score.toFixed(2)}`);
     return parts.join(' · ');
   }
@@ -209,7 +243,13 @@
     const wrapper = document.createElement('div');
     wrapper.className = 'MjjYud';
     wrapper.dataset.malBooster = 'injected';
-    wrapper.style.margin = '0 0 30px 0';
+    Object.assign(wrapper.style, {
+      margin: '0 0 30px 0', display: 'flex', gap: '16px', alignItems: 'flex-start',
+    });
+    const body = document.createElement('div');
+    body.style.flex = '1';
+    body.style.minWidth = '0';
+    wrapper.appendChild(body);
 
     const anchor = document.createElement('a');
     anchor.href = entry.url;
@@ -249,7 +289,7 @@
     Object.assign(title.style, { margin: '0', fontSize: '20px', fontWeight: '400' });
     applyStyles(title, styles.title);
     anchor.appendChild(title);
-    wrapper.appendChild(anchor);
+    body.appendChild(anchor);
 
     const meta = describeEntry(entry);
     const synopsis = truncate(entry.synopsis, SNIPPET_MAX_CHARS);
@@ -264,7 +304,22 @@
         snippet.appendChild(metaEl);
       }
       if (synopsis) snippet.appendChild(document.createTextNode(synopsis));
-      wrapper.appendChild(snippet);
+      body.appendChild(snippet);
+    }
+
+    if (entry.thumbnail) {
+      const thumbLink = document.createElement('a');
+      thumbLink.href = entry.url;
+      thumbLink.setAttribute('aria-hidden', 'true');
+      thumbLink.tabIndex = -1;
+      const thumb = document.createElement('img');
+      thumb.src = entry.thumbnail;
+      thumb.alt = '';
+      Object.assign(thumb.style, {
+        width: '70px', height: '100px', objectFit: 'cover', borderRadius: '8px', display: 'block',
+      });
+      thumbLink.appendChild(thumb);
+      wrapper.appendChild(thumbLink);
     }
 
     return wrapper;
@@ -285,8 +340,7 @@
     log('Query:', query, 'results:', domains, 'action:', action);
 
     if (action.type === 'boost') {
-      const target = results.find((r) => r.url === action.url);
-      log('Boost:', moveToTop(target && target.element, container));
+      log('Boost:', boost(results.find((r) => r.url === action.url), container));
       return;
     }
 
@@ -297,12 +351,11 @@
     if (entry && entry.url) {
       // Already on the page under a different URL form (e.g. trailing slug)?
       const existing = results.find((r) => r.url.split(/[?#]/)[0].startsWith(entry.url));
-      if (existing && moveToTop(existing.element, container)) return log('Boosted existing');
+      if (existing && boost(existing, container)) return log('Boosted existing');
       container.prepend(createInjectedResult(entry, sampleStyles(results)));
       log('Injected:', entry.url);
     } else if (action.fallbackUrl) {
-      const target = results.find((r) => r.url === action.fallbackUrl);
-      log('Fallback boost:', moveToTop(target && target.element, container));
+      log('Fallback boost:', boost(results.find((r) => r.url === action.fallbackUrl), container));
     }
   }
 
