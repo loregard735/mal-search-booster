@@ -5,14 +5,24 @@
       "id": "mal-search-booster@example.com",
       "data_collection_permissions": {
         "required": [
-          "none"
+          "searchTerms",
+          "websiteContent"
         ]
       }
     }
   },
   "name": "MAL Search Booster",
-  "version": "1.5.0",
-  "description": "Boosts MyAnimeList links to the top of Google search results.",
+  "version": "1.6.0",
+  "description": "Puts MyAnimeList at the top of Google anime/manga searches and adds a right-click \"Search on MyAnimeList\" menu. Not affiliated with MyAnimeList.",
+  "homepage_url": "https://github.com/loregard735/mal-search-booster",
+  "icons": {
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "64": "icons/icon-64.png",
+    "96": "icons/icon-96.png",
+    "128": "icons/icon-128.png"
+  },
+  "default_locale": "en",
   "background": {
     "scripts": [
       "src/mal-booster.js",
@@ -60,6 +70,5 @@
     "menus",
     "https://myanimelist.net/search/prefix.json*",
     "https://api.jikan.moe/v4/*"
-  ],
-  "default_locale": "en"
+  ]
 }

@@ -49,6 +49,8 @@ Add more in the `matches` list of `manifest.json`.
 │   ├── content-script.js       # Content script on Google result pages
 │   └── mal-booster.js          # Pure logic module (no browser deps)
 ├── _locales/                   # Menu labels (en, pt_BR)
+├── icons/                      # Extension icon
+├── docs/amo-listing.md         # addons.mozilla.org listing texts, privacy policy, reviewer notes
 ├── tests/                      # Unit tests for mal-booster.js
 ├── manifest.json               # Firefox manifest (MV2)
 └── package.json
@@ -69,7 +71,7 @@ Logging is off by default. To see what the extension decides on a results page, 
 ## Privacy
 
 - No data collection, no tracking, no analytics.
-- The only external requests are to `myanimelist.net/search/prefix.json` (MAL's search) and, as a fallback, `api.jikan.moe` (a public third-party MAL API), and only when injecting a missing MAL result. Only the search query is sent; no cookies.
+- The only external requests are to `myanimelist.net/search/prefix.json` (MAL's search) and, as a fallback, `api.jikan.moe` (a public third-party MAL API), and only when injecting a missing MAL result. Only the search text is sent (the Google query, or the text/link chosen in the context menu); no cookies.
 - Source is fully open — inspect `src/` to verify.
 
 ## License
