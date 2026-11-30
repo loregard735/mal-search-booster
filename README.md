@@ -2,6 +2,8 @@
 
 Firefox extension that boosts [MyAnimeList](https://myanimelist.net) links to the top of Google search results.
 
+**[Get it on Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/mal-search-booster/)**
+
 ## How it works
 
 When you search Google for an anime or manga, the extension:
@@ -18,14 +20,19 @@ The extension runs once per Google search results page and does not re-run on dy
 
 Right-click selected text or a link → **Search on MyAnimeList** → **Anime** / **Manga**. The extension looks up the best-matching entry and opens it in a new tab; if there is no confident match it opens MAL's search page instead. For links it uses the link text, or the URL slug when the text says nothing (e.g. "click here" on `crunchyroll.com/series/…/dr-stone` searches "dr stone"). Menu labels follow the browser language (English / Português).
 
-
 ## Install
 
-### From release (recommended)
+### Firefox Add-ons (recommended)
 
-1. Download the latest `mal-signed-*.xpi` from the [Releases page](https://github.com/loregard735/mal-search-booster/releases).
+Install from **[addons.mozilla.org](https://addons.mozilla.org/en-US/firefox/addon/mal-search-booster/)**. Updates are automatic.
+
+### From release
+
+1. Download a `mal-signed-*.xpi` from the [Releases page](https://github.com/loregard735/mal-search-booster/releases).
 2. Open Firefox and navigate to `about:addons`.
 3. Click the gear icon → **Install Add-on From File…** and select the downloaded `.xpi`.
+
+Versions installed this way don't update automatically.
 
 ### From source
 
