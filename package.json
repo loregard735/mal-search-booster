@@ -18,6 +18,7 @@
   "webExt": {
     "ignoreFiles": [
       "chrome",
+      "web-ext-artifacts",
       "chrome-dist",
       "chrome-dist.zip",
       "data",
